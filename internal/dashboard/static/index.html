@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>AI Incident Agent — Dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0f1115; --panel: #161922; --border: #262b36;
+    --text: #e6e8ec; --muted: #8b93a3; --accent: #4f8cff;
+    --green: #35c46f; --amber: #e6a23c; --red: #e5484d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--text); font-size: 14px;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 24px; border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 600;
+    border: 1px solid var(--border);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .dot.green { background: var(--green); } .dot.red { background: var(--red); }
+  main { padding: 24px; max-width: 1100px; margin: 0 auto; }
+  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 24px; }
+  .stat {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .stat .label { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+  .stat .value { font-size: 22px; font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+  th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; }
+  tr:last-child td { border-bottom: none; }
+  tr.row { cursor: pointer; }
+  tr.row:hover { background: #1c2029; }
+  .sev { padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+  .sev.critical { background: #4a1418; color: var(--red); }
+  .sev.warning  { background: #4a3a14; color: var(--amber); }
+  .sev.info     { background: #14304a; color: var(--accent); }
+  .src { font-size: 11px; padding: 2px 8px; border-radius: 4px; }
+  .src.llm { background: #12331f; color: var(--green); }
+  .src.fallback { background: #332a12; color: var(--amber); }
+  .src.none { background: #20242e; color: var(--muted); }
+  .modal-bg {
+    display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+    align-items: center; justify-content: center; z-index: 10;
+  }
+  .modal-bg.open { display: flex; }
+  .modal {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 24px; width: 600px; max-width: 90vw; max-height: 80vh; overflow-y: auto;
+  }
+  .modal h2 { margin-top: 0; font-size: 16px; }
+  .modal pre { white-space: pre-wrap; font-family: inherit; font-size: 13px; line-height: 1.5; color: var(--text); }
+  .close { float: right; cursor: pointer; color: var(--muted); }
+  button.approve {
+    background: var(--accent); color: white; border: none; border-radius: 6px;
+    padding: 8px 14px; font-size: 13px; cursor: pointer; margin-top: 12px;
+  }
+  button.approve:disabled { background: var(--border); color: var(--muted); cursor: default; }
+  .empty { color: var(--muted); padding: 24px; text-align: center; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>AI Incident Agent</h1>
+  <span class="badge" id="llmBadge"><span class="dot" id="llmDot"></span><span id="llmText">checking...</span></span>
+</header>
+
+<main>
+  <div class="stats" id="stats"></div>
+  <table>
+    <thead>
+      <tr><th>Time</th><th>Alert</th><th>Instance</th><th>Severity</th><th>Source</th><th>Duration</th><th>Action</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="empty" id="empty" style="display:none">No incidents yet — waiting for Alertmanager webhooks.</div>
+</main>
+
+<div class="modal-bg" id="modalBg">
+  <div class="modal">
+    <span class="close" onclick="closeModal()">✕ close</span>
+    <h2 id="modalTitle"></h2>
+    <div id="modalMeta" style="color:var(--muted); margin-bottom:12px; font-size:12px;"></div>
+    <pre id="modalSummary"></pre>
+    <button class="approve" id="approveBtn" onclick="approveCurrent()">Approve suggested action</button>
+  </div>
+</div>
+
+<script>
+let currentId = null;
+let incidentsCache = [];
+
+async function refresh() {
+  try {
+    const [statsRes, incRes, healthRes] = await Promise.all([
+      fetch('/api/stats').then(r => r.json()),
+      fetch('/api/incidents').then(r => r.json()),
+      fetch('/api/health').then(r => r.json()),
+    ]);
+    renderStats(statsRes);
+    renderIncidents(incRes);
+    renderHealth(healthRes);
+  } catch (e) {
+    console.error('refresh failed', e);
+  }
+}
+
+function renderHealth(h) {
+  const dot = document.getElementById('llmDot');
+  const text = document.getElementById('llmText');
+  if (h.llm_healthy) {
+    dot.className = 'dot green';
+    text.textContent = 'AI online (' + h.model + ')';
+  } else {
+    dot.className = 'dot red';
+    text.textContent = 'AI unavailable — fallback mode active';
+  }
+}
+
+function renderStats(s) {
+  const el = document.getElementById('stats');
+  const items = [
+    ['Incidents (24h)', s.total_24h],
+    ['Currently firing', s.firing],
+    ['Avg investigation time', s.avg_duration_ms + ' ms'],
+    ['Fallback rate (24h)', Math.round(s.fallback_ratio_24h * 100) + '%'],
+    ['Pending approval', s.pending_approval],
+  ];
+  el.innerHTML = items.map(([label, value]) =>
+    `<div class="stat"><div class="label">${label}</div><div class="value">${value}</div></div>`
+  ).join('');
+}
+
+function renderIncidents(list) {
+  incidentsCache = list;
+  const rows = document.getElementById('rows');
+  const empty = document.getElementById('empty');
+  if (!list || list.length === 0) {
+    rows.innerHTML = '';
+    empty.style.display = 'block';
+    return;
+  }
+  empty.style.display = 'none';
+  rows.innerHTML = list.map((inc, i) => `
+    <tr class="row" onclick="openModal(${i})">
+      <td>${new Date(inc.started_at).toLocaleString()}</td>
+      <td>${inc.alert_name}</td>
+      <td>${inc.instance}</td>
+      <td><span class="sev ${inc.severity}">${inc.severity}</span></td>
+      <td><span class="src ${inc.source}">${inc.source}</span></td>
+      <td>${inc.duration_ms} ms</td>
+      <td>${inc.action_needed ? (inc.approved ? '✅ approved' : '⏳ needs approval') : '—'}</td>
+    </tr>
+  `).join('');
+}
+
+function openModal(i) {
+  const inc = incidentsCache[i];
+  currentId = inc.id;
+  document.getElementById('modalTitle').textContent = inc.alert_name + ' on ' + inc.instance;
+  document.getElementById('modalMeta').textContent =
+    'Severity: ' + inc.severity + ' · Source: ' + inc.source + ' · Status: ' + inc.status;
+  document.getElementById('modalSummary').textContent = inc.summary;
+  const btn = document.getElementById('approveBtn');
+  if (inc.action_needed && !inc.approved) {
+    btn.style.display = 'inline-block';
+    btn.disabled = false;
+    btn.textContent = 'Approve suggested action';
+  } else if (inc.approved) {
+    btn.style.display = 'inline-block';
+    btn.disabled = true;
+    btn.textContent = 'Already approved';
+  } else {
+    btn.style.display = 'none';
+  }
+  document.getElementById('modalBg').classList.add('open');
+}
+
+function closeModal() {
+  document.getElementById('modalBg').classList.remove('open');
+}
+
+async function approveCurrent() {
+  if (!currentId) return;
+  await fetch('/api/incidents/' + currentId + '/approve', { method: 'POST' });
+  closeModal();
+  refresh();
+}
+
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

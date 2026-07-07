@@ -1,0 +1,30 @@
+{
+  "server": { "port": "8080" },
+  "prometheus": {
+    "endpoints": [
+      "http://prometheus-openshift.monitoring.svc:9090",
+      "http://vm-prometheus-1.internal:9090",
+      "http://vm-prometheus-2.internal:9090"
+    ],
+    "timeout_seconds": 10
+  },
+  "loki": {
+    "endpoint": "http://loki.monitoring.svc:3100",
+    "timeout_seconds": 10
+  },
+  "llm": {
+    "provider": "ollama",
+    "base_url": "http://ollama.monitoring.svc:11434",
+    "model": "llama3.1:8b",
+    "api_key": ""
+  },
+  "notify": {
+    "provider": "slack",
+    "webhook_url": "https://hooks.slack.com/services/REPLACE/ME",
+    "channel": "#incident-response"
+  },
+  "investigation": {
+    "require_approval": true,
+    "lookback_minutes": 30
+  }
+}

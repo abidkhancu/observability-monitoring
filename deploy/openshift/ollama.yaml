@@ -1,0 +1,62 @@
+# Local, free LLM inference — no external API calls, no data leaves
+# the cluster. Pull a model once after this deploys:
+#   oc rsh deploy/ollama -- ollama pull llama3.1:8b
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama
+  namespace: monitoring
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ollama
+  template:
+    metadata:
+      labels:
+        app: ollama
+    spec:
+      containers:
+        - name: ollama
+          image: docker.io/ollama/ollama:latest
+          ports:
+            - containerPort: 11434
+          volumeMounts:
+            - name: ollama-data
+              mountPath: /root/.ollama
+          resources:
+            requests:
+              cpu: "1"
+              memory: "4Gi"
+            limits:
+              cpu: "4"
+              memory: "12Gi"
+              # Add nvidia.com/gpu: 1 here if a GPU node is available —
+              # CPU-only works but expect 10-30s per inference on 8B models.
+      volumes:
+        - name: ollama-data
+          persistentVolumeClaim:
+            claimName: ollama-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ollama-data
+  namespace: monitoring
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 30Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  namespace: monitoring
+spec:
+  selector:
+    app: ollama
+  ports:
+    - port: 11434
+      targetPort: 11434
