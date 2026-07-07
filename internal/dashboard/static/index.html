@@ -78,6 +78,9 @@
 
 <main>
   <div class="stats" id="stats"></div>
+  <div style="display:flex; justify-content:flex-end; gap:8px; margin-bottom:12px;">
+    <button id="openSettings" style="padding:8px 12px; border-radius:8px; background:#222634; border:1px solid var(--border); color:var(--text); cursor:pointer;">Settings</button>
+  </div>
   <table>
     <thead>
       <tr><th>Time</th><th>Alert</th><th>Instance</th><th>Severity</th><th>Source</th><th>Duration</th><th>Action</th></tr>
@@ -94,6 +97,26 @@
     <div id="modalMeta" style="color:var(--muted); margin-bottom:12px; font-size:12px;"></div>
     <pre id="modalSummary"></pre>
     <button class="approve" id="approveBtn" onclick="approveCurrent()">Approve suggested action</button>
+  </div>
+</div>
+
+<div class="modal-bg" id="settingsBg">
+  <div class="modal">
+    <span class="close" onclick="closeSettings()">✕ close</span>
+    <h2>Agent Settings</h2>
+    <div style="color:var(--muted); margin-bottom:12px; font-size:12px;">Update AI and notification settings (saved to disk)</div>
+    <div style="display:grid; gap:8px;">
+      <label>LLM Provider <input id="llmProvider" style="width:100%"></label>
+      <label>LLM Base URL <input id="llmBase" style="width:100%"></label>
+      <label>LLM Model <input id="llmModel" style="width:100%"></label>
+      <label>LLM API Key <input id="llmKey" type="password" style="width:100%" placeholder="***** (leave blank to keep)"></label>
+      <label>Notify Provider <input id="notifyProvider" style="width:100%"></label>
+      <label>Notify Webhook URL <input id="notifyWebhook" style="width:100%"></label>
+      <label>Notify Bot Token <input id="notifyToken" type="password" style="width:100%" placeholder="***** (leave blank to keep)"></label>
+      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:8px;">
+        <button id="saveSettings" style="padding:8px 12px; border-radius:8px; background:var(--accent); border:none; color:#fff; cursor:pointer;">Save</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -197,6 +220,51 @@ async function approveCurrent() {
   closeModal();
   refresh();
 }
+
+// Settings UI handlers
+document.getElementById('openSettings').addEventListener('click', async () => {
+  document.getElementById('settingsBg').classList.add('open');
+  try {
+    const cfg = await (await fetch('/api/config')).json();
+    document.getElementById('llmProvider').value = cfg.llm.provider || '';
+    document.getElementById('llmBase').value = cfg.llm.base_url || '';
+    document.getElementById('llmModel').value = cfg.llm.model || '';
+    document.getElementById('llmKey').value = cfg.llm.api_key ? '*****' : '';
+    document.getElementById('notifyProvider').value = cfg.notify.provider || '';
+    document.getElementById('notifyWebhook').value = cfg.notify.webhook_url || '';
+    document.getElementById('notifyToken').value = cfg.notify.bot_token ? '*****' : '';
+  } catch (e) {
+    console.error('failed to load config', e);
+  }
+});
+
+function closeSettings() { document.getElementById('settingsBg').classList.remove('open'); }
+
+document.getElementById('saveSettings').addEventListener('click', async () => {
+  const payload = {
+    server: { port: '8080' },
+    prometheus: {}, loki: {},
+    llm: {
+      provider: document.getElementById('llmProvider').value,
+      base_url: document.getElementById('llmBase').value,
+      model: document.getElementById('llmModel').value,
+      api_key: document.getElementById('llmKey').value || ''
+    },
+    notify: {
+      provider: document.getElementById('notifyProvider').value,
+      webhook_url: document.getElementById('notifyWebhook').value,
+      bot_token: document.getElementById('notifyToken').value || ''
+    },
+    investigation: { require_approval: true, lookback_minutes: 30 }
+  };
+  const resp = await fetch('/api/config', { method: 'POST', body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } });
+  if (resp.ok) {
+    closeSettings();
+    refresh();
+  } else {
+    alert('Failed to save settings');
+  }
+});
 
 refresh();
 setInterval(refresh, 5000);

@@ -129,6 +129,51 @@ func main() {
 		w.WriteHeader(http.StatusAccepted)
 	})
 
+	// --- Config API (dashboard-driven config, persisted to disk) ---
+	mux.HandleFunc("/api/config", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			// Return a copy of the config with sensitive fields masked
+			out := *cfg
+			if out.LLM.APIKey != "" {
+				out.LLM.APIKey = "*****"
+			}
+			if out.Notify.BotToken != "" {
+				out.Notify.BotToken = "*****"
+			}
+			writeJSON(w, out)
+			return
+		case http.MethodPost:
+			var newCfg config.Config
+			if err := json.NewDecoder(r.Body).Decode(&newCfg); err != nil {
+				log.Printf("bad config payload: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			// Preserve existing secrets if the masked placeholder was sent
+			if newCfg.LLM.APIKey == "*****" || newCfg.LLM.APIKey == "" {
+				newCfg.LLM.APIKey = cfg.LLM.APIKey
+			}
+			if newCfg.Notify.BotToken == "*****" || newCfg.Notify.BotToken == "" {
+				newCfg.Notify.BotToken = cfg.Notify.BotToken
+			}
+			// Persist to disk
+			if err := config.Save(cfgPath, &newCfg); err != nil {
+				log.Printf("failed to save config: %v", err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			// Update in-memory config and recreate orchestrator clients
+			cfg = &newCfg
+			orch = orchestrator.New(cfg, st)
+			writeJSON(w, map[string]string{"status": "ok"})
+			return
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+	})
+
 	srv := &http.Server{
 		Addr:         ":" + cfg.Server.Port,
 		Handler:      mux,

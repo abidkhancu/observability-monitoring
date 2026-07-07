@@ -90,3 +90,12 @@ func applyEnvOverrides(c *Config) {
 		c.Server.Port = v
 	}
 }
+
+// Save writes the configuration back to the given file path as indented JSON.
+func Save(path string, c *Config) error {
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0644)
+}
